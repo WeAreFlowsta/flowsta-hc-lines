@@ -264,6 +264,21 @@ fn write_config(store_dir: &Path, lines: &[String]) -> Result<()> {
     crate::files::write_atomic(&path, (lines.join("\n") + "\n").as_bytes()).map_err(io("write the key store config", &path))
 }
 
+/// Create the folder a socket lives in when it is missing, for this user
+/// only. A folder that exists is left as it is.
+#[cfg(not(windows))]
+fn ensure_socket_folder(sock: &Path) -> Result<()> {
+    let Some(dir) = sock.parent() else { return Ok(()) };
+    if dir.is_dir() {
+        return Ok(());
+    }
+    std::fs::create_dir_all(dir).map_err(io("create the socket folder", dir))?;
+    use std::os::unix::fs::PermissionsExt;
+    let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700));
+    log::info!("[lair] socket folder created: {:?}", dir);
+    Ok(())
+}
+
 /// Lair writes `connectionUrl: unix://<store>/socket?k=...` at init. Where
 /// that path is over the Unix-socket limit, point the URL at the short
 /// runtime socket ([`runtime_socket_path`]); the store, the pid file and the
@@ -274,17 +289,15 @@ pub fn ensure_socket_fits(store_dir: &Path, plan: &SocketPlan) -> Result<()> {
     let url = read_connection_url(store_dir)?;
     let current = socket_path_from_url(&url)?;
     if socket_fits(&current) {
-        return Ok(());
+        // A socket moved on an earlier start: the system empties its runtime
+        // folder (macOS does at boot), and lair does not create it.
+        return ensure_socket_folder(&current);
     }
     let short = runtime_socket_path(store_dir, plan);
     if !socket_fits(&short) {
         return Err(KeyStoreError::SocketTooLong(short).into());
     }
-    if let Some(dir) = short.parent() {
-        std::fs::create_dir_all(dir).map_err(io("create the socket folder", dir))?;
-        use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700));
-    }
+    ensure_socket_folder(&short)?;
     let new_url = unix_url_for(&short, &url);
     let path = config_path(store_dir);
     let content = std::fs::read_to_string(&path).map_err(io("read the key store config", &path))?;

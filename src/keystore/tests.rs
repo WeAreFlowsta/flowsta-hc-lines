@@ -64,6 +64,29 @@ fn a_too_long_socket_moves_to_the_runtime_folder_and_keeps_its_key() {
 
 #[cfg(not(windows))]
 #[test]
+fn a_moved_socket_gets_its_folder_back_after_the_system_emptied_it() {
+    // Its own runtime folder, so removing it disturbs no other test.
+    let plan = SocketPlan::new(format!("hcl-test-gone-{}", std::process::id()), "lair");
+    let tmp = tempfile::tempdir().unwrap();
+    let lair = tmp.path().join("x".repeat(110)).join("lair");
+    std::fs::create_dir_all(&lair).unwrap();
+    std::fs::write(config_path(&lair), lair_style_config(&lair)).unwrap();
+    ensure_socket_fits(&lair, &plan).unwrap();
+    let after = std::fs::read_to_string(config_path(&lair)).unwrap();
+    let folder = short_socket_dir(&plan);
+    assert!(folder.is_dir());
+    // What a boot does on macOS: the runtime folder is gone, the config still points into it.
+    std::fs::remove_dir_all(&folder).unwrap();
+    ensure_socket_fits(&lair, &plan).unwrap();
+    assert!(folder.is_dir(), "the socket folder is created again on the next start");
+    assert_eq!(std::fs::read_to_string(config_path(&lair)).unwrap(), after, "the config is not touched");
+    use std::os::unix::fs::PermissionsExt;
+    assert_eq!(std::fs::metadata(&folder).unwrap().permissions().mode() & 0o777, 0o700);
+    let _ = std::fs::remove_dir_all(&folder);
+}
+
+#[cfg(not(windows))]
+#[test]
 fn a_fitting_socket_is_left_alone() {
     let tmp = tempfile::tempdir().unwrap();
     let lair = tmp.path().join("lair");
