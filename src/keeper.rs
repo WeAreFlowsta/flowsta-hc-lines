@@ -734,7 +734,7 @@ mod live {
         for i in 0..count {
             let agent = ws.generate_agent_pub_key().await.unwrap();
             let app_id = format!("keeper_live_{i}");
-            admin.install(&InstallRequest { app_id: &app_id, bundle: &happ, agent_key: agent.get_raw_39(), network_seed: Some(seed) }).await.unwrap();
+            admin.install(&InstallRequest { app_id: &app_id, bundle: &happ, agent_key: agent.get_raw_39(), network_seed: Some(seed), roles_settings: None }).await.unwrap();
             admin.enable(&app_id).await.unwrap();
             agents.push(id_core(agent.get_raw_39()));
         }
