@@ -14,7 +14,7 @@ A Holochain *line* is a series of releases that share a network and data format:
 
 ## Status
 
-**Before 1.0.** This machinery moved [Flowsta Vault](https://flowsta.com/vault)'s users from Holochain 0.6.1 to 0.7.1 in Vault 1.7.0. Since Vault 1.8.0 (in beta), the Vault runs both its lines on this library, and [ProofPoll](https://github.com/WeAreFlowsta/ProofPoll) 0.6.0 (in beta) runs its conductors on it. The public interface still changes; expect breaking changes until 1.0, which comes once Flowsta's apps have shipped stable releases built on it.
+**Before 1.0.** This machinery moved [Flowsta Vault](https://flowsta.com/vault)'s users from Holochain 0.6.1 to 0.7.1 in Vault 1.7.0. Since Vault 1.8.0 the Vault runs both its lines on this library, and [ProofPoll](https://github.com/WeAreFlowsta/ProofPoll) runs its conductors on it since 0.6.0. The public interface still changes; expect breaking changes until 1.0, so depend on it from git and pin a commit.
 
 ## Install
 
