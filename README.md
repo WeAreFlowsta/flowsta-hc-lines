@@ -36,6 +36,29 @@ Each line is a Cargo feature that pins the exact client crate versions its condu
 
 Use those crates through the library's re-exports (`flowsta_hc_lines::v06::holochain_client`, `flowsta_hc_lines::v07::lair_keystore_api`, ...) rather than declaring them in your own `Cargo.toml`: two declarations of one crate at different versions cannot resolve. An app compiles at most two lines, the current one and the one before it.
 
+## One network per team
+
+An app that works in Flowsta teams runs one network for each team: the same bundle, installed once per team under the team's own network seed, so only the team's members can join it. Flowsta Vault gives a member's app the seed (a team's space, from `flowsta-vault-client`'s `teams::space` or `getFlowstaTeamSpace` in `@flowsta/holochain`); the `team` module installs and finds the networks:
+
+```rust
+use flowsta_hc_lines::team::{team_tag, TeamInstall};
+
+let app_id = admin.install_team(&TeamInstall {
+    own_prefix: "polls_",
+    team: &space.team,
+    generation: space.generation,
+    network_seed: &space.network_seed,
+    bundle: &happ_path,
+    agent_key: &agent_key,
+}).await?;
+
+// Every team network this app has installed, each generation by itself.
+let mine = admin.team_networks("polls_").await?;
+let this_team: Vec<_> = mine.iter().filter(|n| n.tag == team_tag(&space.team)).collect();
+```
+
+A team's space moves when the team moves home, as it does after someone is removed: the generation goes up and the seed is new. Each generation is its own installed app, so the earlier one stays readable while your app carries what the team keeps into the new one; your app then switches the earlier one off (`disable`) or removes it (`uninstall`).
+
 ## Toolchain
 
 The 0.7 client crates need Rust 1.93 or later; this repository pins 1.99.1 in `rust-toolchain.toml`.

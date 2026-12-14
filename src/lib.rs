@@ -31,6 +31,7 @@ pub mod sidecar_watcher;
 pub mod rendezvous;
 pub mod restore;
 pub mod supervisor;
+pub mod team;
 pub mod reap;
 pub mod watch;
 pub mod webview;
