@@ -500,7 +500,7 @@ mod tests_07 {
             let admin = AdminClient::connect(Line::V07, p.admin_port, c.origin).await.map_err(|e| e.to_string())?;
             let app_id = format!("hcl-live-keep-{n}");
             let r = admin
-                .install(&InstallRequest { app_id: &app_id, bundle: c.happ, agent_key: c.raw39, network_seed: Some("hcl-live-keep") })
+                .install(&InstallRequest { app_id: &app_id, bundle: c.happ, agent_key: c.raw39, network_seed: Some("hcl-live-keep"), roles_settings: None })
                 .await
                 .map_err(|e| e.to_string());
             drop(admin);

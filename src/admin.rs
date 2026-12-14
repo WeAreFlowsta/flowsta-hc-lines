@@ -78,6 +78,209 @@ pub struct InstallRequest<'a> {
     /// A network seed of the app's own (a per-person network); None keeps
     /// the bundle's.
     pub network_seed: Option<&'a str>,
+    /// Optional per-role install settings (role name → settings). None keeps
+    /// the bundle's own settings (usually none). See [`RoleInstall`].
+    pub roles_settings: Option<&'a std::collections::HashMap<String, RoleInstall>>,
+}
+
+/// Per-role install settings, line-free: the input side of
+/// [`InstallRequest::roles_settings`]. Every field is optional; a `None` field
+/// leaves the bundle's own value in place. Bytes are handed to the conductor
+/// unchanged (it treats them as opaque).
+///
+/// The admin client maps this onto each line's own
+/// `RoleSettings::Provisioned`, so a caller never has to name a Holochain type
+/// and the same call works on both lines.
+#[derive(Clone, Debug, Default)]
+pub struct RoleInstall {
+    /// Raw membrane proof bytes (an opaque onboarding credential). Treat as
+    /// sensitive: never log the bytes.
+    pub membrane_proof: Option<Vec<u8>>,
+    /// Raw init-properties bytes (app-defined, opaque to the conductor; read
+    /// back in `init` via `get_init_properties`).
+    pub init_properties: Option<Vec<u8>>,
+    /// DNA modifier overrides for this role.
+    pub modifiers: Option<RoleModifiers>,
+}
+
+/// DNA modifier overrides for one role, line-free.
+#[derive(Clone, Debug, Default)]
+pub struct RoleModifiers {
+    /// Overrides the DNA's network seed.
+    pub network_seed: Option<String>,
+    /// Raw properties bytes: the `SerializedBytes` form of the DNA's
+    /// properties value.
+    pub properties: Option<Vec<u8>>,
+}
+
+/// Build the 0.7 line's `roles_settings` map from line-free [`RoleInstall`]s.
+/// `None` (no settings) keeps the bundle's own settings.
+#[cfg(feature = "line-07")]
+fn roles_settings_07(
+    roles: Option<&std::collections::HashMap<String, RoleInstall>>,
+) -> Result<Option<crate::v07::holochain_types::prelude::RoleSettingsMap>, AdminError> {
+    use crate::v07::holochain_types::prelude::{
+        DnaModifiersOpt, InitProperties, MembraneProof, RoleName, RoleSettings, RoleSettingsMap,
+        SerializedBytes, UnsafeBytes, YamlProperties,
+    };
+    let Some(roles) = roles else { return Ok(None) };
+    let mut map = RoleSettingsMap::new();
+    for (role, install) in roles {
+        // `MembraneProof` is `Arc<SerializedBytes>`; raw bytes go in via
+        // `UnsafeBytes` (there is no `From<Vec<u8>>` on `SerializedBytes`).
+        let membrane_proof: Option<MembraneProof> = install
+            .membrane_proof
+            .as_ref()
+            .map(|bytes| std::sync::Arc::new(UnsafeBytes::from(bytes.clone()).into()));
+        // `InitProperties` is a `SerializedBytes` newtype; same raw-bytes path.
+        let init_properties = install
+            .init_properties
+            .as_ref()
+            .map(|bytes| InitProperties(UnsafeBytes::from(bytes.clone()).into()));
+        let modifiers = match &install.modifiers {
+            None => None,
+            Some(m) => {
+                let properties = match &m.properties {
+                    None => None,
+                    Some(bytes) => {
+                        // Raw bytes → `SerializedBytes` → `YamlProperties`
+                        // (the `SerializedBytes` step is explicit: `UnsafeBytes`
+                        // also converts to `Vec<u8>`, so `.into()` is ambiguous).
+                        let sb = SerializedBytes::from(UnsafeBytes::from(bytes.clone()));
+                        Some(YamlProperties::try_from(sb).map_err(|e| AdminError {
+                            op: "install_app",
+                            kind: ZomeErrorKind::Other,
+                            detail: format!(
+                                "role '{role}': properties are not valid YamlProperties: {e}"
+                            ),
+                        })?)
+                    }
+                };
+                Some(DnaModifiersOpt { network_seed: m.network_seed.clone(), properties })
+            }
+        };
+        map.insert(
+            RoleName::from(role.clone()),
+            RoleSettings::Provisioned { membrane_proof, modifiers, init_properties },
+        );
+    }
+    Ok(Some(map))
+}
+
+/// The 0.6 line's `RoleSettings::Provisioned` has no `init_properties` field.
+#[cfg(feature = "line-06")]
+fn roles_settings_06(
+    roles: Option<&std::collections::HashMap<String, RoleInstall>>,
+) -> Result<Option<crate::v06::holochain_types::prelude::RoleSettingsMap>, AdminError> {
+    use crate::v06::holochain_types::prelude::{
+        DnaModifiersOpt, MembraneProof, RoleName, RoleSettings, RoleSettingsMap, SerializedBytes,
+        UnsafeBytes, YamlProperties,
+    };
+    let Some(roles) = roles else { return Ok(None) };
+    let mut map = RoleSettingsMap::new();
+    for (role, install) in roles {
+        let membrane_proof: Option<MembraneProof> = install
+            .membrane_proof
+            .as_ref()
+            .map(|bytes| std::sync::Arc::new(UnsafeBytes::from(bytes.clone()).into()));
+        let modifiers = match &install.modifiers {
+            None => None,
+            Some(m) => {
+                let properties = match &m.properties {
+                    None => None,
+                    Some(bytes) => {
+                        let sb = SerializedBytes::from(UnsafeBytes::from(bytes.clone()));
+                        Some(YamlProperties::try_from(sb).map_err(|e| AdminError {
+                            op: "install_app",
+                            kind: ZomeErrorKind::Other,
+                            detail: format!(
+                                "role '{role}': properties are not valid YamlProperties: {e}"
+                            ),
+                        })?)
+                    }
+                };
+                Some(DnaModifiersOpt { network_seed: m.network_seed.clone(), properties })
+            }
+        };
+        map.insert(
+            RoleName::from(role.clone()),
+            RoleSettings::Provisioned { membrane_proof, modifiers },
+        );
+    }
+    Ok(Some(map))
+}
+
+#[cfg(all(test, feature = "line-07"))]
+mod roles_settings_tests {
+    use super::*;
+    use std::collections::HashMap;
+
+    #[test]
+    fn no_settings_means_no_roles_settings() {
+        assert!(roles_settings_07(None).expect("ok").is_none());
+    }
+
+    #[test]
+    fn membrane_proof_bytes_are_passed_through_unencoded() {
+        let mut roles = HashMap::new();
+        roles.insert(
+            "flowsta_identity".to_string(),
+            RoleInstall {
+                membrane_proof: Some(vec![0u8, 1, 2, 253, 254, 255]),
+                ..Default::default()
+            },
+        );
+        let settings = roles_settings_07(Some(&roles)).expect("ok").expect("roles settings");
+        assert_eq!(settings.len(), 1);
+        let role = settings
+            .get(&crate::v07::holochain_types::prelude::RoleName::from(
+                "flowsta_identity".to_string(),
+            ))
+            .expect("role present");
+        match role {
+            crate::v07::holochain_types::prelude::RoleSettings::Provisioned {
+                membrane_proof, ..
+            } => {
+                let proof = membrane_proof.as_ref().expect("proof present");
+                // The bytes must survive the mapping unchanged (no base64/hex).
+                assert_eq!(proof.as_ref().bytes().as_slice(), &[0u8, 1, 2, 253, 254, 255]);
+            }
+            _ => panic!("expected Provisioned"),
+        }
+    }
+
+    #[test]
+    fn init_properties_and_modifiers_pass_through() {
+        let mut roles = HashMap::new();
+        roles.insert(
+            "unyt".to_string(),
+            RoleInstall {
+                init_properties: Some(vec![1, 2, 3]),
+                modifiers: Some(RoleModifiers {
+                    network_seed: Some("alliance-x".into()),
+                    properties: None,
+                }),
+                ..Default::default()
+            },
+        );
+        let settings = roles_settings_07(Some(&roles)).expect("ok").expect("roles settings");
+        let role = settings
+            .get(&crate::v07::holochain_types::prelude::RoleName::from("unyt".to_string()))
+            .expect("role present");
+        match role {
+            crate::v07::holochain_types::prelude::RoleSettings::Provisioned {
+                init_properties,
+                modifiers,
+                ..
+            } => {
+                let init = init_properties.as_ref().expect("init properties present");
+                assert_eq!(init.0.bytes().as_slice(), &[1, 2, 3]);
+                let modifiers = modifiers.as_ref().expect("modifiers present");
+                assert_eq!(modifiers.network_seed.as_deref(), Some("alliance-x"));
+            }
+            _ => panic!("expected Provisioned"),
+        }
+    }
 }
 
 /// What a resilient install or enable needs to recover from a websocket the
@@ -328,7 +531,7 @@ impl AdminClient {
                     agent_key: Some(AgentPubKey::from_raw_39(req.agent_key.to_vec())),
                     installed_app_id: Some(req.app_id.to_string()),
                     network_seed: req.network_seed.map(str::to_string),
-                    roles_settings: None,
+                    roles_settings: roles_settings_06(req.roles_settings)?,
                     ignore_genesis_failure: false,
                 })
                 .await
@@ -344,7 +547,7 @@ impl AdminClient {
                     agent_key: Some(AgentPubKey::from_raw_39(req.agent_key.to_vec())),
                     installed_app_id: Some(req.app_id.to_string()),
                     network_seed: req.network_seed.map(str::to_string),
-                    roles_settings: None,
+                    roles_settings: roles_settings_07(req.roles_settings)?,
                     ignore_genesis_failure: false,
                     restore_from_dht: false,
                 })
@@ -374,7 +577,7 @@ impl AdminClient {
                     agent_key: Some(AgentPubKey::from_raw_39(req.agent_key.to_vec())),
                     installed_app_id: Some(req.app_id.to_string()),
                     network_seed: req.network_seed.map(str::to_string),
-                    roles_settings: None,
+                    roles_settings: roles_settings_07(req.roles_settings)?,
                     ignore_genesis_failure: false,
                     restore_from_dht: true,
                 })

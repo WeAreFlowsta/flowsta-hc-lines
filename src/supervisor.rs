@@ -995,7 +995,7 @@ mod tests {
             let admin = AdminClient::connect(line, p.admin_port, &origin).await.unwrap();
             // The 39-byte agent key: the 3-byte prefix, the key, its 4-byte location.
             let agent_key = crate::v07::holochain_types::prelude::AgentPubKey::from_raw_32(p.agents[0].to_vec()).get_raw_39().to_vec();
-            admin.install(&InstallRequest { app_id: "signed", bundle: &happ, agent_key: &agent_key, network_seed: Some("signed") }).await.unwrap();
+            admin.install(&InstallRequest { app_id: "signed", bundle: &happ, agent_key: &agent_key, network_seed: Some("signed"), roles_settings: None }).await.unwrap();
             admin.enable("signed").await.unwrap();
             let cell = admin.app_cell("signed", &role).await.unwrap();
             let app_port = admin.attach_app_interface(&origin).await.unwrap();
