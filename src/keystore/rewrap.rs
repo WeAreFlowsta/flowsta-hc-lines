@@ -170,7 +170,7 @@ macro_rules! rewrap_with {
                 pub fn fixed_and_moved(dir: &Path) -> (String, Vec<u8>) {
                     let c = read(dir).unwrap();
                     (
-                        format!("{:?}|{}|{:?}|{:?}", c.database_salt, c.connection_url, c.store_file, c.pid_file),
+                        format!("{:?}|{}|{:?}", c.database_salt, c.connection_url, c.store_file),
                         c.runtime_secrets_salt.cloned_inner().to_vec(),
                     )
                 }
