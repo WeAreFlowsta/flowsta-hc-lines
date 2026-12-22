@@ -51,13 +51,13 @@ lair_keystore_api_06 = { package = "lair_keystore_api", version = "=0.6.3", opti
 # the conductor already builds it, with the same SQLCipher.
 lair_keystore_06 = { package = "lair_keystore", version = "=0.6.3", optional = true }
 mr_bundle_06 = { package = "mr_bundle", version = "=0.6.1", optional = true }
-# Holochain 0.7.1: conductor client 0.9.1, lair 0.7.1.
-holochain_client_07 = { package = "holochain_client", version = "=0.9.1", default-features = false, features = ["lair_signing"], optional = true }
-holochain_types_07 = { package = "holochain_types", version = "=0.7.1", optional = true }
-holochain_conductor_api_07 = { package = "holochain_conductor_api", version = "=0.7.1", optional = true }
-lair_keystore_api_07 = { package = "lair_keystore_api", version = "=0.7.1", optional = true }
-lair_keystore_07 = { package = "lair_keystore", version = "=0.7.1", optional = true }
-mr_bundle_07 = { package = "mr_bundle", version = "=0.7.1", optional = true }
+# Holochain 0.7.3: conductor client 0.9.3, lair 0.9.0.
+holochain_client_07 = { package = "holochain_client", version = "=0.9.3", default-features = false, features = ["lair_signing"], optional = true }
+holochain_types_07 = { package = "holochain_types", version = "=0.7.3", optional = true }
+holochain_conductor_api_07 = { package = "holochain_conductor_api", version = "=0.7.3", optional = true }
+lair_keystore_api_07 = { package = "lair_keystore_api", version = "=0.9.0", optional = true }
+lair_keystore_07 = { package = "lair_keystore", version = "=0.9.0", optional = true }
+mr_bundle_07 = { package = "mr_bundle", version = "=0.7.3", optional = true }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

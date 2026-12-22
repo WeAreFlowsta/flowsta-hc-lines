@@ -111,9 +111,16 @@ fn remove_leftover_copies(parent: &Path, prefix: &str) {
     }
 }
 
-/// Whether the store's `pid_file` names a running lair. Lair leaves the file
-/// behind even on a clean stop, so a pid alone proves nothing: the process
-/// must be alive and be a lair.
+/// Whether a lair runs on this store. Two signs, by lair's version:
+///
+/// - Up to 0.7 lair writes a `pid_file`. It leaves the file behind even on
+///   a clean stop, so a pid alone proves nothing: the process must be alive
+///   and be a lair.
+/// - From 0.9 lair writes no `pid_file` and holds an OS lock on
+///   `store_file.lock` for as long as it has the store open.
+///
+/// A store that an earlier lair wrote and a later one now runs can show
+/// either, so both are looked at.
 pub(super) fn source_running(from: &Path) -> bool {
     let mut files = vec![from.join("pid_file")];
     if let Ok(p) = super::read_key(from, "pidFile") {
@@ -122,7 +129,33 @@ pub(super) fn source_running(from: &Path) -> bool {
             files.push(p);
         }
     }
-    files.iter().any(|f| pid_file_names_live(f, |name| name.to_ascii_lowercase().contains("lair")))
+    files.iter().any(|f| pid_file_names_live(f, |name| name.to_ascii_lowercase().contains("lair"))) || store_lock_held(from)
+}
+
+/// Whether another holder has lair 0.9's lock on the store in `dir`. The
+/// lock file is never made here, and a lock this look takes is let go at
+/// once. A file that cannot be opened or asked says nothing.
+fn store_lock_held(dir: &Path) -> bool {
+    let mut locks = vec![dir.join("store_file.lock")];
+    if let Ok(p) = super::read_key(dir, "storeFile") {
+        let mut name = PathBuf::from(p).into_os_string();
+        name.push(".lock");
+        let p = PathBuf::from(name);
+        if !locks.contains(&p) {
+            locks.push(p);
+        }
+    }
+    locks.iter().any(|lock| {
+        let Ok(file) = std::fs::OpenOptions::new().read(true).write(true).open(lock) else { return false };
+        match file.try_lock() {
+            Ok(()) => {
+                let _ = file.unlock();
+                false
+            }
+            Err(std::fs::TryLockError::WouldBlock) => true,
+            Err(std::fs::TryLockError::Error(_)) => false,
+        }
+    })
 }
 
 fn pid_file_names_live(pid_file: &Path, is_lair: impl Fn(&str) -> bool) -> bool {
@@ -276,4 +309,32 @@ pub(super) fn pid_file_names_live_for_test(pid_file: &Path, is_lair: impl Fn(&st
 #[cfg(test)]
 pub(super) fn names_source_for_test(lines: &[String], source: &Path) -> Option<String> {
     names_source(lines, source)
+}
+
+#[cfg(test)]
+mod lock_tests {
+    use super::*;
+
+    #[test]
+    fn a_store_whose_lock_is_held_reads_as_running() {
+        let dir = std::env::temp_dir().join(format!("hc-lines-store-lock-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        // No lock file: an earlier lair's store, or one never opened.
+        assert!(!store_lock_held(&dir));
+        assert!(!dir.join("store_file.lock").exists(), "the look makes no lock file");
+        // A lock file nobody holds: a lair that has stopped.
+        let lock = dir.join("store_file.lock");
+        std::fs::write(&lock, b"").unwrap();
+        assert!(!store_lock_held(&dir));
+        assert!(!store_lock_held(&dir), "the look let its own lock go");
+        // Held, as lair 0.9 holds it while it runs.
+        let holder = std::fs::OpenOptions::new().read(true).write(true).open(&lock).unwrap();
+        holder.try_lock().unwrap();
+        assert!(store_lock_held(&dir));
+        assert!(source_running(&dir));
+        drop(holder);
+        assert!(!store_lock_held(&dir));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
