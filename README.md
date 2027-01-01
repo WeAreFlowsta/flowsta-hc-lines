@@ -61,7 +61,7 @@ let this_team: Vec<_> = mine.iter().filter(|n| n.tag == team_tag(&space.team)).c
 
 A team's space moves when the team moves home, as it does after someone is removed: the generation goes up and the seed is new. Each space is its own installed app, so the earlier one stays readable while your app carries what the team keeps into the new one; your app then switches the earlier one off (`disable`) or removes it (`uninstall`).
 
-The network is told which space it runs in, as properties of the role you name: `{ space, generation }` (`team::TeamProperties`). Your integrity zome reads them with `dna_info()?.modifiers.properties`, and can then have everything that is made name where it was made, and refuse what was made for another team. The properties are part of the network, as its seed is.
+The network is told which space it runs in, as properties of the role you name: `{ team, space, generation }` (`team::TeamProperties`; `team` is a mark made from the team's id, the same in every space the team has had). Your integrity zome reads them with `dna_info()?.modifiers.properties`, and can then have everything that is made name where it was made, and refuse what was made for another team. The properties are part of the network, as its seed is.
 
 ## Toolchain
 

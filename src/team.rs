@@ -63,6 +63,10 @@ pub struct TeamInstall<'a> {
 /// member's app has to give the same, and the order of the fields counts.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct TeamProperties {
+    /// The team's mark ([`team_mark`]): the same in every space the team
+    /// has had, so what is taken along from an earlier one can be held to
+    /// this team.
+    pub team: String,
     /// The space's own name.
     pub space: String,
     /// The generation of the team's space.
@@ -77,6 +81,16 @@ pub fn team_tag(team: &str) -> String {
     hash.update(b"flowsta.team-network.v1\0");
     hash.update(team.as_bytes());
     hex::encode(&hash.finalize()[..8])
+}
+
+/// What stands for a team inside its networks: 64 hex characters made from
+/// the team's id. Longer than [`team_tag`], which only has to keep the
+/// networks on one device apart: nobody can make two teams with one mark.
+pub fn team_mark(team: &str) -> String {
+    let mut hash = Sha256::new();
+    hash.update(b"flowsta.team-mark.v1\0");
+    hash.update(team.as_bytes());
+    hex::encode(hash.finalize())
 }
 
 /// A space's name as Flowsta Vault gives it.
@@ -138,7 +152,7 @@ impl AdminClient {
         }
         let app_id = team_app_id(team.own_prefix, team.team, team.generation, team.space);
         if !self.list_apps().await?.iter().any(|app| app.app_id == app_id) {
-            let properties = TeamProperties { space: team.space.to_string(), generation: team.generation };
+            let properties = TeamProperties { team: team_mark(team.team), space: team.space.to_string(), generation: team.generation };
             self.install_with_properties(&InstallRequest { app_id: &app_id, bundle: team.bundle, agent_key: team.agent_key, network_seed: Some(team.network_seed) }, team.role, &properties).await?;
         }
         self.enable(&app_id).await?;
@@ -212,7 +226,9 @@ mod tests {
     /// bytes, or the members are in two networks.
     #[test]
     fn what_a_network_is_told_keeps_its_form() {
-        let told = serde_json::to_string(&TeamProperties { space: ONE.into(), generation: 3 }).unwrap();
-        assert_eq!(told, format!("{{\"space\":\"{ONE}\",\"generation\":3}}"));
+        let mark = team_mark("uhCkkTeamOne");
+        assert_eq!(mark, "cd85b055c80316708a693fa3c959e1e9f7f59ceb03731f505b460f4ef6fc654d");
+        let told = serde_json::to_string(&TeamProperties { team: mark.clone(), space: ONE.into(), generation: 3 }).unwrap();
+        assert_eq!(told, format!("{{\"team\":\"{mark}\",\"space\":\"{ONE}\",\"generation\":3}}"));
     }
 }
