@@ -669,6 +669,18 @@ impl AdminClient {
         }
     }
 
+    /// How many other devices this conductor knows of now in the network of
+    /// one of its apps, and could reach. None means that nothing read from
+    /// that network says what the others have. A number says only who is
+    /// there, not that everything of theirs is here.
+    pub async fn others_in(&self, app_id: &str) -> Result<usize, AdminError> {
+        let apps = self.list_apps().await?;
+        let Some(cell) = apps.iter().find(|app| app.app_id == app_id).and_then(|app| app.first_cell()) else { return Ok(0) };
+        let notes: Vec<crate::keeper::Note> = self.agent_info().await?.iter().filter_map(|raw| crate::keeper::parse_note(raw)).collect();
+        let now_us = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_micros() as i64).unwrap_or(0);
+        Ok(crate::keeper::others_among(&notes, &crate::keeper::id_core(&cell.dna_hash), &crate::keeper::id_core(&cell.agent_key), now_us))
+    }
+
     /// Hand the conductor agent-info notes it did not have.
     pub async fn add_agent_info(&self, infos: Vec<String>) -> Result<(), AdminError> {
         match self {
