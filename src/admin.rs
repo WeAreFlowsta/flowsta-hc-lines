@@ -1094,4 +1094,19 @@ mod properties_tests {
 
         assert_eq!(rmp_serde::from_slice::<Team>(&want).unwrap(), team, "as the rules read them");
     }
+
+    /// What a team's network is told, as its rules read it. A space's name
+    /// can be all digits, or read as a number with an exponent, and is still
+    /// a text. An app's own rules can test against the same bytes.
+    #[test]
+    fn a_teams_space_is_a_text_whatever_it_looks_like() {
+        for space in ["01234567890123456789012345678901", "12e34567890123456789012345678901", "00000000000000000000000000000000", "00112233445566778899aabbccddeeff"] {
+            let told = crate::team::TeamProperties { team: "ab".repeat(32), space: space.into(), generation: 300 };
+            let settings = role_properties_07("polls", &serde_json::to_string(&told).unwrap()).unwrap();
+            let crate::v07::holochain_types::app::RoleSettings::Provisioned { modifiers: Some(modifiers), .. } = &settings["polls"] else { panic!("{settings:?}") };
+            let bytes: crate::v07::holochain_types::prelude::SerializedBytes = modifiers.properties.clone().unwrap().try_into().unwrap();
+            let want = [b"\x83\xa4team\xd9\x40".as_slice(), "ab".repeat(32).as_bytes(), b"\xa5space\xd9\x20", space.as_bytes(), b"\xaageneration\xcd\x01\x2c"].concat();
+            assert_eq!(bytes.bytes(), &want, "{space}");
+        }
+    }
 }
