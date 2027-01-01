@@ -486,6 +486,13 @@ impl Keeper {
     }
 }
 
+/// How many other agents the notes name in `space` that are still there and
+/// can be reached.
+pub(crate) fn others_among(notes: &[Note], space: &str, own: &str, now_us: i64) -> usize {
+    let others: HashSet<&str> = notes.iter().filter(|n| n.space == space && n.agent != own && !n.tombstone && n.url.is_some() && now_us - n.created_at < NOTE_LIFETIME_US).map(|n| n.agent.as_str()).collect();
+    others.len()
+}
+
 /// Servers from the app's list of `(bootstrap URL, auth material)`: the
 /// conductor's own rendezvous first, then any open fallbacks.
 pub fn servers_from(list: &[(String, Option<String>)]) -> Vec<Server> {
@@ -523,6 +530,18 @@ mod tests {
         let inner = serde_json::json!({ "agent": agent, "space": space, "createdAt": created_at.to_string(), "expiresAt": (created_at + 1_200_000_000).to_string(), "isTombstone": tombstone, "url": "http://relay/node", "storageArc": null });
         let raw = serde_json::json!({ "agentInfo": inner.to_string(), "signature": "c2ln" }).to_string();
         parse_note(&raw).expect("a note we made parses")
+    }
+
+    #[test]
+    fn who_else_is_there_counts_each_agent_once_while_their_note_lasts() {
+        const NOW: i64 = 10 * NOTE_LIFETIME_US;
+        let gone = NOW - NOTE_LIFETIME_US - 1;
+        let mut nowhere = note("s", "nowhere", NOW, false);
+        nowhere.url = None;
+        let notes = [note("s", "me", NOW, false), note("s", "sam", NOW - 5, false), note("s", "sam", NOW, false), note("s", "gone", gone, false), note("s", "left", NOW, true), note("other", "kim", NOW, false), nowhere];
+        assert_eq!(others_among(&notes, "s", "me", NOW), 1);
+        assert_eq!(others_among(&notes, "other", "me", NOW), 1);
+        assert_eq!(others_among(&notes, "empty", "me", NOW), 0);
     }
 
     fn note_at(space: &str, agent: &str, created_at: i64, url: Option<&str>) -> Note {

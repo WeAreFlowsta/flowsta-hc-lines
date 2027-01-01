@@ -203,6 +203,26 @@ where
     }
 }
 
+/// One role's settings on the 0.6 line: its properties, and nothing else of
+/// the bundle changed (the network seed is given beside it).
+#[cfg(feature = "line-06")]
+fn role_properties_06(role: &str, properties: &str) -> Result<crate::v06::holochain_types::app::RoleSettingsMap, AdminError> {
+    use crate::v06::holochain_types::{app::RoleSettings, prelude::{DnaModifiersOpt, YamlProperties}};
+    let properties: YamlProperties = serde_json::from_str(properties).map_err(|e| AdminError { op: "install_app", kind: ZomeErrorKind::Other, detail: format!("the properties do not read back: {e}") })?;
+    let modifiers = Some(DnaModifiersOpt { network_seed: None, properties: Some(properties) });
+    Ok([(role.to_string(), RoleSettings::Provisioned { membrane_proof: None, modifiers })].into())
+}
+
+/// One role's settings on the 0.7 line: its properties, and nothing else of
+/// the bundle changed (the network seed is given beside it).
+#[cfg(feature = "line-07")]
+fn role_properties_07(role: &str, properties: &str) -> Result<crate::v07::holochain_types::app::RoleSettingsMap, AdminError> {
+    use crate::v07::holochain_types::{app::RoleSettings, prelude::{DnaModifiersOpt, YamlProperties}};
+    let properties: YamlProperties = serde_json::from_str(properties).map_err(|e| AdminError { op: "install_app", kind: ZomeErrorKind::Other, detail: format!("the properties do not read back: {e}") })?;
+    let modifiers = Some(DnaModifiersOpt { network_seed: None, properties: Some(properties) });
+    Ok([(role.to_string(), RoleSettings::Provisioned { membrane_proof: None, modifiers, init_properties: None })].into())
+}
+
 impl AdminClient {
     /// [`wait_ready_by`] with this line's re-enable: `probe` is the app's own
     /// read-only call on the cell (a zome call on its interface).
@@ -318,17 +338,34 @@ impl AdminClient {
 
     /// Install one bundle. Not enabled yet: see [`AdminClient::enable`].
     pub async fn install(&self, req: &InstallRequest<'_>) -> Result<(), AdminError> {
+        self.install_bundle(req, None).await
+    }
+
+    /// Install one bundle with properties for one of its roles: what the
+    /// network's own rules read with `dna_info()`. They are part of the
+    /// network, as its seed is: two people are in one network only when both
+    /// gave the same values **in the same order of fields**, so give a struct
+    /// and never a map.
+    pub async fn install_with_properties<P: serde::Serialize>(&self, req: &InstallRequest<'_>, role: &str, properties: &P) -> Result<(), AdminError> {
+        // As text: read back from it, the fields stay in the order they were
+        // written in, whatever this build's JSON maps do.
+        let text = serde_json::to_string(properties).map_err(|e| AdminError { op: "install_app", kind: ZomeErrorKind::Other, detail: format!("the properties do not encode: {e}") })?;
+        self.install_bundle(req, Some((role, &text))).await
+    }
+
+    async fn install_bundle(&self, req: &InstallRequest<'_>, properties: Option<(&str, &str)>) -> Result<(), AdminError> {
         match self {
             #[cfg(feature = "line-06")]
             AdminClient::V06(ws) => {
                 use crate::v06::holochain_client::InstallAppPayload;
                 use crate::v06::holochain_types::{app::AppBundleSource, prelude::AgentPubKey};
+                let roles_settings = properties.map(|(role, text)| role_properties_06(role, text)).transpose()?;
                 ws.install_app(InstallAppPayload {
                     source: AppBundleSource::Path(req.bundle.to_path_buf()),
                     agent_key: Some(AgentPubKey::from_raw_39(req.agent_key.to_vec())),
                     installed_app_id: Some(req.app_id.to_string()),
                     network_seed: req.network_seed.map(str::to_string),
-                    roles_settings: None,
+                    roles_settings,
                     ignore_genesis_failure: false,
                 })
                 .await
@@ -339,12 +376,13 @@ impl AdminClient {
             AdminClient::V07(ws) => {
                 use crate::v07::holochain_client::InstallAppPayload;
                 use crate::v07::holochain_types::{app::AppBundleSource, prelude::AgentPubKey};
+                let roles_settings = properties.map(|(role, text)| role_properties_07(role, text)).transpose()?;
                 ws.install_app(InstallAppPayload {
                     source: AppBundleSource::Path(req.bundle.to_path_buf()),
                     agent_key: Some(AgentPubKey::from_raw_39(req.agent_key.to_vec())),
                     installed_app_id: Some(req.app_id.to_string()),
                     network_seed: req.network_seed.map(str::to_string),
-                    roles_settings: None,
+                    roles_settings,
                     ignore_genesis_failure: false,
                     restore_from_dht: false,
                 })
@@ -629,6 +667,18 @@ impl AdminClient {
             #[cfg(feature = "line-07")]
             AdminClient::V07(ws) => ws.agent_info(None).await.map_err(|e| err_07("agent_info", e)),
         }
+    }
+
+    /// How many other devices this conductor knows of now in the network of
+    /// one of its apps, and could reach. None means that nothing read from
+    /// that network says what the others have. A number says only who is
+    /// there, not that everything of theirs is here.
+    pub async fn others_in(&self, app_id: &str) -> Result<usize, AdminError> {
+        let apps = self.list_apps().await?;
+        let Some(cell) = apps.iter().find(|app| app.app_id == app_id).and_then(|app| app.first_cell()) else { return Ok(0) };
+        let notes: Vec<crate::keeper::Note> = self.agent_info().await?.iter().filter_map(|raw| crate::keeper::parse_note(raw)).collect();
+        let now_us = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_micros() as i64).unwrap_or(0);
+        Ok(crate::keeper::others_among(&notes, &crate::keeper::id_core(&cell.dna_hash), &crate::keeper::id_core(&cell.agent_key), now_us))
     }
 
     /// Hand the conductor agent-info notes it did not have.
@@ -1021,6 +1071,54 @@ mod tests {
             let e = r.err().expect("nothing listens on port 1");
             assert_eq!(e.op, "connect");
             assert!(matches!(e.kind, ZomeErrorKind::ConnectionRefused | ZomeErrorKind::ConnectionClosed), "{line:?}: {e:?}");
+        }
+    }
+}
+
+#[cfg(all(test, feature = "line-06", feature = "line-07"))]
+mod properties_tests {
+    use super::*;
+
+    /// The bytes a network's rules read are part of the network's hash: the
+    /// same on both lines, and in the order the fields were written in, even
+    /// where a map of this build would sort them.
+    #[test]
+    fn a_roles_properties_are_the_same_bytes_for_everyone() {
+        #[derive(serde::Serialize, serde::Deserialize, PartialEq, Debug)]
+        struct Team {
+            space: String,
+            generation: u32,
+        }
+        let team = Team { space: "00ff".into(), generation: 7 };
+        let text = serde_json::to_string(&team).unwrap();
+        let want = rmp_serde::to_vec_named(&team).unwrap();
+
+        let seven = role_properties_07("polls", &text).unwrap();
+        let crate::v07::holochain_types::app::RoleSettings::Provisioned { membrane_proof: None, modifiers: Some(modifiers), init_properties: None } = &seven["polls"] else { panic!("{seven:?}") };
+        assert_eq!(modifiers.network_seed, None, "the seed is given beside it");
+        let bytes: crate::v07::holochain_types::prelude::SerializedBytes = modifiers.properties.clone().unwrap().try_into().unwrap();
+        assert_eq!(bytes.bytes(), &want);
+
+        let six = role_properties_06("polls", &text).unwrap();
+        let crate::v06::holochain_types::app::RoleSettings::Provisioned { membrane_proof: None, modifiers: Some(modifiers) } = &six["polls"] else { panic!("{six:?}") };
+        let bytes: crate::v06::holochain_types::prelude::SerializedBytes = modifiers.properties.clone().unwrap().try_into().unwrap();
+        assert_eq!(bytes.bytes(), &want);
+
+        assert_eq!(rmp_serde::from_slice::<Team>(&want).unwrap(), team, "as the rules read them");
+    }
+
+    /// What a team's network is told, as its rules read it. A space's name
+    /// can be all digits, or read as a number with an exponent, and is still
+    /// a text. An app's own rules can test against the same bytes.
+    #[test]
+    fn a_teams_space_is_a_text_whatever_it_looks_like() {
+        for space in ["01234567890123456789012345678901", "12e34567890123456789012345678901", "00000000000000000000000000000000", "00112233445566778899aabbccddeeff"] {
+            let told = crate::team::TeamProperties { team: "ab".repeat(32), space: space.into(), generation: 300 };
+            let settings = role_properties_07("polls", &serde_json::to_string(&told).unwrap()).unwrap();
+            let crate::v07::holochain_types::app::RoleSettings::Provisioned { modifiers: Some(modifiers), .. } = &settings["polls"] else { panic!("{settings:?}") };
+            let bytes: crate::v07::holochain_types::prelude::SerializedBytes = modifiers.properties.clone().unwrap().try_into().unwrap();
+            let want = [b"\x83\xa4team\xd9\x40".as_slice(), "ab".repeat(32).as_bytes(), b"\xa5space\xd9\x20", space.as_bytes(), b"\xaageneration\xcd\x01\x2c"].concat();
+            assert_eq!(bytes.bytes(), &want, "{space}");
         }
     }
 }
